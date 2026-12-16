@@ -18,8 +18,7 @@ type LeadReply = { ok?: boolean; error?: string; fields?: string[] };
 
 // The server silently drops a post under 3 seconds. So a fast visitor's post waits until it's safe.
 const MIN_FORM_MS = 3000;
-// A post without a Turnstile token is kept, but flagged as possible spam and not counted as an ad
-// conversion. So a fast visitor's post waits this long for the token before it goes without one.
+// If verification takes longer, leave the challenge open so the visitor can finish and retry.
 const TOKEN_WAIT_MS = 6000;
 const TOKEN_FIELD = 'cf-turnstile-response';
 
@@ -70,12 +69,17 @@ function loadTurnstile(): void {
   s.async = true;
   s.defer = true;
   s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=lseTsReady';
+  s.onerror = () => s.remove(); // Allow the next submit to retry a failed script download.
   document.head.appendChild(s);
 }
 
 function startTurnstile(form: HTMLFormElement): void {
   const box = form.querySelector<HTMLElement>('[data-ts]');
-  if (!box || box.getAttribute('data-started')) return;
+  if (!box) return;
+  if (box.getAttribute('data-started')) {
+    if (!window.turnstile) loadTurnstile();
+    return;
+  }
   box.setAttribute('data-started', '1');
   const sitekey = box.getAttribute(usesRealTurnstile(location.hostname) ? 'data-sitekey' : 'data-test-sitekey') ?? '';
   const render = () => {
@@ -85,12 +89,12 @@ function startTurnstile(form: HTMLFormElement): void {
         theme: 'light',
         size: 'flexible',
         action: 'lead',
-        // Handled: with no token the form still posts, and the server keeps the lead as unverified.
+        // The submit handler shows the fallback if no token arrives.
         'error-callback': () => true,
       });
       if (id) box.setAttribute('data-wid', id);
     } catch {
-      // Same: the lead is kept without a token.
+      box.removeAttribute('data-started');
     }
   };
   if (window.turnstile) {
@@ -180,6 +184,9 @@ document.querySelectorAll<HTMLFormElement>('form[data-lead-form]').forEach((form
     }
   };
 
+  const showVerificationHelp = () =>
+    showAlert(`We couldn't verify your browser. Please finish the security check and try again. Still stuck? ${contact}`);
+
   const showFailure = (reply: LeadReply | null) => {
     resetTurnstile();
     if (reply?.error === 'invalid') {
@@ -194,7 +201,7 @@ document.querySelectorAll<HTMLFormElement>('form[data-lead-form]').forEach((form
       }
     }
     if (reply?.error === 'turnstile_failed') {
-      showAlert(`We couldn't verify your browser. Please send it again. Still stuck? ${contact}`);
+      showVerificationHelp();
     } else if (reply?.error === 'rate_limited') {
       showAlert(`You've sent several messages in the last hour. ${contact}`);
     } else {
@@ -203,7 +210,12 @@ document.querySelectorAll<HTMLFormElement>('form[data-lead-form]').forEach((form
   };
 
   const post = () => {
-    // Read here, not earlier: a Turnstile token may have landed in the form while this post waited.
+    if (!tokenOf(form)) {
+      busy(false);
+      showVerificationHelp();
+      return;
+    }
+    outcomeUnknown = true;
     const fields = Object.fromEntries(new FormData(form).entries()) as Record<string, string>;
     const body = {
       page: location.pathname,
@@ -280,7 +292,6 @@ document.querySelectorAll<HTMLFormElement>('form[data-lead-form]').forEach((form
     const details = JSON.stringify(['name', 'email', 'phone', 'website'].map((key) => named(key)?.value ?? ''));
     if (!conversionId || (outcomeUnknown && details !== lastDetails)) conversionId = newConversionId();
     lastDetails = details;
-    outcomeUnknown = true;
 
     // Wait for both: the 3 second floor, and the token (or up to TOKEN_WAIT_MS without it).
     startTurnstile(form);

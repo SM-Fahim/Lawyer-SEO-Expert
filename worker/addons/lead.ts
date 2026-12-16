@@ -22,7 +22,7 @@ import { buildRedditEvent, sendRedditEvents } from '../reddit';
 import { clientIp, hashIp, isBot, originAllowed, readCapped, verifyTurnstile } from '../security';
 import type { CronJob, RouteAddon } from './types';
 
-// POST /api/lead, as JSON (from script) or form-encoded (no JavaScript). The same field names work
+// POST /api/lead, as JSON (from script) or form-encoded (native POST). The same field names work
 // for both.
 //
 // Required: name, email. Optional: phone, website, firm, practice_area, message.
@@ -52,9 +52,7 @@ import type { CronJob, RouteAddon } from './types';
 // With the lse_notrack=1 cookie the lead is still checked, saved and emailed, but it's marked
 // is_test=1 and nothing goes to Reddit or Meta, so an owner's test can't count as a conversion.
 //
-// A lead with no Turnstile token is saved and emailed, flagged as possible spam, but nothing goes
-// to Reddit, GA4 or Meta. Our script waits for the token, so a post without one is nearly always a
-// bot posting here directly, and counting it would teach the ad platforms to find more bots.
+// Only a confirmed Turnstile pass can reach storage, email or conversion tracking.
 
 const MIN_FORM_MS = 3000;
 const RATE_LIMIT = 5;
@@ -109,13 +107,11 @@ async function handleLead(request: Request, env: Env, ctx: ExecutionContext): Pr
     return success(isForm, crypto.randomUUID());
   }
 
-  // 3. Turnstile. Only an actively failed token stops here.
+  // 3. Turnstile. Require a positive verdict, even during an outage.
   const ip = clientIp(request);
   const token = clip(body[TURNSTILE_FIELD], 4096);
   const turnstile = await verifyTurnstile(env, token, ip);
-  if (turnstile === 'failed') return fail(isForm, 403, 'turnstile_failed');
-  // Not the same as unverified: a token that siteverify couldn't check still came from the widget.
-  const countable = Boolean(token);
+  if (turnstile !== 'ok') return fail(isForm, 403, 'turnstile_failed');
 
   // 4. Rate limit.
   const ipHash = await hashIp(ip, env);
@@ -146,9 +142,8 @@ async function handleLead(request: Request, env: Env, ctx: ExecutionContext): Pr
   if (saved.duplicate) return success(isForm, saved.id);
 
   // 7. After the response: the email, then Reddit, GA4 and Meta, each on its own. None can affect
-  // the visitor, and none can delay or stop another. A lead with no token is emailed only.
-  if (!countable) logInfo('lead_not_counted_no_token', { lead_id: lead.id });
-  const track = countable && !noTrack;
+  // the visitor, and none can delay or stop another.
+  const track = !noTrack;
   ctx.waitUntil(
     Promise.all([
       deliverLead(env, lead.id),
@@ -209,7 +204,7 @@ function buildLead(
   request: Request,
   env: Env,
   body: Fields,
-  checked: { name: string; email: string; ipHash: string | null; turnstile: 'ok' | 'unverified'; noTrack: boolean },
+  checked: { name: string; email: string; ipHash: string | null; turnstile: 'ok'; noTrack: boolean },
 ): LeadRecord {
   const utm = Object.fromEntries(
     UTM_FIELDS.map((key) => [key, clip(body[key], 200)]).filter(([, value]) => value),

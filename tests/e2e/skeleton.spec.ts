@@ -43,6 +43,20 @@ test.describe('pages and the Worker', () => {
 });
 
 test.describe('a lead', () => {
+  test('a blocked challenge offers email and a retry without submitting', async ({ page, calls }) => {
+    await page.route('https://challenges.cloudflare.com/**', (route) => route.abort());
+    await page.goto(`${PROD}/contact-us/`);
+    await fillForm(page);
+    await submitForm(page);
+    await expect(page.locator('[data-alert] a[href="mailto:hello@lawyerseoexpert.com"]')).toBeVisible({ timeout: 10_000 });
+    expect(calls.leads).toHaveLength(0);
+    await expect(page.locator('input[name="name"]')).toHaveValue('TEST - ignore');
+    await page.unroute('https://challenges.cloudflare.com/**');
+    await submitForm(page);
+    await expect(page.locator('[data-done]')).toBeVisible({ timeout: 10_000 });
+    expect(calls.leads).toHaveLength(1);
+  });
+
   test('the form posts to /api/lead, the Worker saves it, and the page says so', async ({ page, calls }) => {
     await page.goto(`${PROD}/contact-us/`);
     await fillForm(page);

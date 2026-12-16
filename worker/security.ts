@@ -85,10 +85,7 @@ export async function hashIp(ip: string | null, env: Env): Promise<string | null
 
 export type TurnstileResult = 'ok' | 'unverified' | 'failed';
 
-/**
- * Only an actively failed token returns 'failed'. No token means the script was blocked or the
- * visitor has no JavaScript, and an outage means we couldn't ask. Both keep the lead.
- */
+// Keep service failures distinct from rejections for diagnostics. Only 'ok' accepts a lead.
 export async function verifyTurnstile(
   env: Env,
   token: string,
@@ -115,8 +112,16 @@ export async function verifyTurnstile(
     });
     if (!response.ok) throw new Error(`siteverify ${response.status}`);
 
-    const data = (await response.json()) as { success?: unknown; 'error-codes'?: unknown };
-    if (data.success === true) return 'ok';
+    const data = (await response.json()) as {
+      success?: unknown; hostname?: unknown; action?: unknown; 'error-codes'?: unknown;
+    };
+    if (data.success === true) {
+      if (env.LIVE === 'true' && (data.hostname !== env.SITE_HOST || data.action !== 'lead')) {
+        logError('turnstile_context_mismatch');
+        return 'failed';
+      }
+      return 'ok';
+    }
     if (data.success !== false) throw new Error('siteverify returned no verdict');
 
     const codes = Array.isArray(data['error-codes']) ? data['error-codes'].map(String) : [];
@@ -125,7 +130,6 @@ export async function verifyTurnstile(
       logError('turnstile_no_verdict', { code: problem });
       return 'unverified';
     }
-    // The only path that turns a lead away, so it must be visible if real people ever hit it.
     logError('turnstile_rejected', { codes });
     return 'failed';
   } catch (error) {

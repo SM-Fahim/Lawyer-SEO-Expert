@@ -58,7 +58,7 @@ type Responder = (url: string, init: RequestInit) => Response | Promise<Response
 export function mockNetwork(responders: Record<string, Responder> = {}): NetworkMock {
   const calls: FetchCall[] = [];
   const all: Record<string, Responder> = {
-    [SITEVERIFY]: () => Response.json({ success: true }),
+    [SITEVERIFY]: () => Response.json({ success: true, hostname: 'lawyerseoexpert.com', action: 'lead' }),
     [REDDIT]: () => Response.json({ message: 'ok' }),
     [META]: () => Response.json({ events_received: 1 }),
     ...responders,

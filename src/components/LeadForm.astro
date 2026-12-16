@@ -94,6 +94,7 @@ const {
         <textarea class="lse-input" id={`${p}-message`} name="message" rows="3"></textarea>
       </div>
     )}
+    <noscript>To send this form, enable JavaScript or email <a href={`mailto:${site.contact.email}`}>{site.contact.email}</a>.</noscript>
     <div class="lse-ts" data-ts data-sitekey={site.tracking.turnstileSiteKey} data-test-sitekey={site.tracking.turnstileTestSiteKey}></div>
     <button class="lse-btn lse-btn--block" type="submit">{submitLabel}</button>
     <div class="lse-form__small"><slot name="after" /></div>

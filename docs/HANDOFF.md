@@ -61,7 +61,7 @@ From LCME (all apply):
 13. Rename an endpoint only after `npm run check-blocklists`.
 14. Git Bash rewrites arguments that start with `/` (use `MSYS_NO_PATHCONV=1`), heredocs lose backslashes, multi-line `sed` once broke a build. Use Edit and Write.
 15. The PC runs short of memory: one Playwright or Vitest worker, one dev server, at most 3 agents. Keep TypeScript on 6.
-16. Turnstile may show a checkbox. Agents do not click it. Tokenless leads are kept and flagged `[POSSIBLE SPAM]`.
+16. Turnstile may show a checkbox. Agents do not click it. As of Dec 17, require a successful server check before storage, email or tracking. The live verdict must match the apex and the lead action. Missing tokens and outages show a retry and email fallback. Preview has a test widget and needs its own test secret for successful submissions.
 17. While `LIVE` is not `true`, the Worker adds `X-Robots-Tag: noindex` to everything.
 
 Specific to LSE's zone (`research/CLOUDFLARE-ZONE.md`):

@@ -142,26 +142,25 @@ describe('the happy path', () => {
     expect(row?.ip_hash).toBeNull();
   });
 
-  it('answers a form post with no JavaScript with a 303 to the thank-you page', async () => {
+  it('answers a verified native form post with a 303 to the thank-you page', async () => {
     mockNetwork();
     const env = makeEnv();
     const response = await callWorker(
-      formRequest(LEAD, { name: 'No Script', email: 'noscript@example.com', page: '/contact/' }),
+      formRequest(LEAD, { name: 'Native', email: 'native@example.com', 'cf-turnstile-response': 'good-token', page: '/contact/' }),
       env,
     );
 
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe('/thank-you/');
 
-    // No token because no script ran, so it's kept and marked. The server makes the conversion ID.
     const row = await db.prepare('SELECT * FROM leads').first();
-    expect(row).toMatchObject({ name: 'No Script', turnstile: 'unverified', page: '/contact/' });
+    expect(row).toMatchObject({ name: 'Native', turnstile: 'ok', page: '/contact/' });
     expect(row?.conversion_id).toMatch(UUID_RE);
   });
 
   it('keeps every value of a repeated form field', async () => {
     mockNetwork();
-    const params = new URLSearchParams('name=A&email=a%40example.com&goal=x&goal=y');
+    const params = new URLSearchParams('name=A&email=a%40example.com&goal=x&goal=y&cf-turnstile-response=good-token');
     const request = new Request(`${ORIGIN}${LEAD}`, {
       method: 'POST',
       headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' },
@@ -239,11 +238,11 @@ describe('the lse_notrack cookie', () => {
     expect(network.to(REDDIT)).toHaveLength(0);
   });
 
-  it('also covers a form posted with no JavaScript', async () => {
+  it('also covers a verified native post', async () => {
     const network = mockNetwork();
     const env = makeEnv({ LIVE: 'true' });
     const { email, name } = validLead() as { email: string; name: string };
-    const response = await callWorker(formRequest(LEAD, { name, email }, cookie), env);
+    const response = await callWorker(formRequest(LEAD, { name, email, 'cf-turnstile-response': 'good-token' }, cookie), env);
 
     expect(response.status).toBe(303);
     const row = await db.prepare('SELECT is_test FROM leads').first();
@@ -539,7 +538,7 @@ describe('order of operations', () => {
   it('shows a contact fallback page to a form post that fails', async () => {
     mockNetwork();
     const response = await callWorker(
-      formRequest(LEAD, { name: '', email: 'a@example.com' }),
+      formRequest(LEAD, { name: '', email: 'a@example.com', 'cf-turnstile-response': 'good-token' }),
       makeEnv(),
     );
     expect(response.status).toBe(400);
@@ -648,30 +647,33 @@ describe('failure drills', () => {
       'Cloudflare internal error',
       () => Response.json({ success: false, 'error-codes': ['internal-error'] }),
     ],
-  ])('Turnstile blocked by %s keeps the lead as unverified and flags the email', async (_label, siteverify) => {
-    mockNetwork({ [SITEVERIFY]: siteverify });
-    const env = makeEnv();
+    ['wrong host', () => Response.json({ success: true, hostname: 'other.test', action: 'lead' })],
+    ['wrong action', () => Response.json({ success: true, hostname: 'lawyerseoexpert.com', action: 'other' })],
+    ['missing context', () => Response.json({ success: true })],
+  ])('Turnstile: %s prevents storage, delivery and tracking', async (_label, siteverify) => {
+    const calls = mockNetwork({ [SITEVERIFY]: siteverify });
+    const env = makeEnv({ LIVE: 'true', ...META_ON });
     const response = await callWorker(jsonRequest(LEAD, validLead()), env);
 
-    expect(response.status).toBe(200);
-    const row = await db.prepare('SELECT turnstile FROM leads').first();
-    expect(row?.turnstile).toBe('unverified');
-    expect(String(sentMessages(env)[0]?.subject)).toContain('[POSSIBLE SPAM]');
-    expect(String(sentMessages(env)[0]?.text)).toMatch(/^Possible spam:/);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ ok: false, error: 'turnstile_failed' });
+    expect(calls.calls.map((call) => call.url)).toEqual([SITEVERIFY]);
+    expect(await count('leads')).toBe(0);
+    expect(await count('outbox')).toBe(0);
+    expect(await count('events')).toBe(0);
+    expect(env.EMAIL.send).not.toHaveBeenCalled();
   });
 
-  it('a blocked Turnstile script (no token) keeps the lead without asking siteverify', async () => {
-    const network = mockNetwork();
+  it('allows a fresh token after a failed check with the same conversion ID', async () => {
+    const first = validLead();
     const env = makeEnv();
-    const lead = validLead();
-    delete lead['cf-turnstile-response'];
-    const response = await callWorker(jsonRequest(LEAD, lead), env);
-
-    expect(response.status).toBe(200);
-    expect(network.to(SITEVERIFY)).toHaveLength(0);
-    const row = await db.prepare('SELECT turnstile FROM leads').first();
-    expect(row?.turnstile).toBe('unverified');
-    expect(String(sentMessages(env)[0]?.subject)).toContain('[POSSIBLE SPAM]');
+    mockNetwork({ [SITEVERIFY]: (_url, init) =>
+      Response.json({ success: (init.body as FormData).get('response') === 'fresh' }) });
+    expect((await callWorker(jsonRequest(LEAD, first), env)).status).toBe(403);
+    const retry = { ...first, 'cf-turnstile-response': 'fresh' };
+    expect((await callWorker(jsonRequest(LEAD, retry), env)).status).toBe(200);
+    expect(await count('leads')).toBe(1);
+    expect(sentMessages(env)).toHaveLength(2);
   });
 
   describe('ad conversions and the Turnstile token', () => {
@@ -689,17 +691,18 @@ describe('failure drills', () => {
       expect(calls.to(GA4)).toHaveLength(1);
     });
 
-    it('with no token, the lead is saved and emailed but sent to none of them', async () => {
+    it('without a token, rejects before any network call, storage or email', async () => {
       const calls = network();
       const env = makeEnv(TRACKING);
       const lead = validLead(GA_FIELDS);
       delete lead['cf-turnstile-response'];
       const response = await callWorker(jsonRequest(LEAD, lead), env);
 
-      expect(response.status).toBe(200);
-      expect(await count('leads')).toBe(1);
-      expect(sentMessages(env)).toHaveLength(2);
-      expect(String(sentMessages(env)[0]?.subject)).toMatch(/^\[POSSIBLE SPAM\] New lead:/);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ ok: false, error: 'turnstile_failed' });
+      expect(calls.to(SITEVERIFY)).toHaveLength(0);
+      expect(await count('leads')).toBe(0);
+      expect(sentMessages(env)).toHaveLength(0);
       expect(calls.to(REDDIT)).toHaveLength(0);
       expect(calls.to(META)).toHaveLength(0);
       expect(calls.to(GA4)).toHaveLength(0);
@@ -711,37 +714,32 @@ describe('failure drills', () => {
       const { email, name } = validLead() as { email: string; name: string };
       const response = await callWorker(formRequest(LEAD, { name, email, website: 'https://cedar54.com' }), env);
 
-      expect(response.status).toBe(303);
-      expect(sentMessages(env)).toHaveLength(2);
+      expect(response.status).toBe(403);
+      expect(await response.text()).toContain('mailto:hello@lawyerseoexpert.com');
+      expect(await count('leads')).toBe(0);
+      expect(sentMessages(env)).toHaveLength(0);
       expect(calls.to(REDDIT)).toHaveLength(0);
       expect(calls.to(META)).toHaveLength(0);
       expect(calls.to(GA4)).toHaveLength(0);
     });
 
-    it('a token siteverify could not check still counts, because the widget made it', async () => {
-      const calls = mockNetwork({
-        [SITEVERIFY]: () => new Response('oops', { status: 500 }),
-        [GA4]: OK,
-        [META]: () => Response.json({ events_received: 1 }),
-      });
+    it('a server verification outage cannot count as a conversion', async () => {
+      const calls = mockNetwork({ [SITEVERIFY]: () => new Response('oops', { status: 500 }) });
       const response = await callWorker(jsonRequest(LEAD, validLead(GA_FIELDS)), makeEnv(TRACKING));
-      expect(response.status).toBe(200);
-      expect(calls.to(REDDIT)).toHaveLength(1);
-      expect(calls.to(META)).toHaveLength(1);
-      expect(calls.to(GA4)).toHaveLength(1);
+      expect(response.status).toBe(403);
+      expect(calls.to(REDDIT)).toHaveLength(0);
+      expect(calls.to(META)).toHaveLength(0);
+      expect(calls.to(GA4)).toHaveLength(0);
     });
   });
 
-  it('a missing Turnstile secret keeps the lead as unverified', async () => {
+  it('a missing Turnstile secret rejects the lead even if D1 is down', async () => {
     const network = mockNetwork();
-    const response = await callWorker(
-      jsonRequest(LEAD, validLead()),
-      makeEnv({ TURNSTILE_SECRET: undefined }),
-    );
-    expect(response.status).toBe(200);
-    expect(network.to(SITEVERIFY)).toHaveLength(0);
-    const row = await db.prepare('SELECT turnstile FROM leads').first();
-    expect(row?.turnstile).toBe('unverified');
+    const env = makeEnv({ TURNSTILE_SECRET: undefined, DB: brokenDb() });
+    const response = await callWorker(jsonRequest(LEAD, validLead()), env);
+    expect(response.status).toBe(403);
+    expect(network.calls).toHaveLength(0);
+    expect(env.EMAIL.send).not.toHaveBeenCalled();
   });
 
   it.each([[500], [429], [400]])('Reddit returning %i does not affect the response', async (status) => {
@@ -788,7 +786,7 @@ describe('failure drills', () => {
     mockNetwork();
     const env = makeEnv({ DB: brokenDb() });
     const response = await callWorker(
-      formRequest(LEAD, { name: 'A', email: 'a@example.com' }),
+      formRequest(LEAD, { name: 'A', email: 'a@example.com', 'cf-turnstile-response': 'good-token' }),
       env,
     );
     expect(response.status).toBe(503);

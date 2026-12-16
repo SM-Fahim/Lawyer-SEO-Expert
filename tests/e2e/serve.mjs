@@ -23,7 +23,7 @@ if (migrate.status !== 0) process.exit(migrate.status ?? 1);
 const server = spawn(
   process.execPath,
   [
-    WRANGLER, 'dev',
+    WRANGLER, 'dev', 'tests/e2e/local-worker.mjs',
     '--local',
     '--port', PORT,
     '--ip', '127.0.0.1',
@@ -35,8 +35,8 @@ const server = spawn(
     '--local-upstream', `localhost:${PORT}`,
     '--var', 'LIVE:false',
     '--var', 'IP_SALT:e2e-fake-salt',
-    // Blank: with no secret, the Worker never calls Turnstile's siteverify.
-    '--var', 'TURNSTILE_SECRET:',
+    // Only the test entry point handles this, with all external fetches blocked.
+    '--var', 'TURNSTILE_SECRET:e2e-only',
     // Blank: with no token, the Worker never calls Reddit.
     '--var', 'REDDIT_CAPI_TOKEN:',
     '--var', 'REDDIT_TEST_ID:',
