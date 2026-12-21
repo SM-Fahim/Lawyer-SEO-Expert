@@ -90,7 +90,7 @@ export const fahimSchema = {
   '@type': 'Person',
   '@id': 'https://lawyerseoexpert.com/#fahim',
   name: 'S. M. Fahim',
-  jobTitle: 'SEO specialist',
+  jobTitle: 'Law firm SEO expert',
   worksFor: { '@id': 'https://lawyerseoexpert.com/#org' },
   image: 'https://lawyerseoexpert.com/img/people/fahim.webp',
   alumniOf: { '@type': 'CollegeOrUniversity', name: 'Rajshahi University of Engineering & Technology (RUET)' },
