@@ -95,6 +95,14 @@ export const fahimSchema = {
   image: 'https://lawyerseoexpert.com/img/people/fahim.webp',
   alumniOf: { '@type': 'CollegeOrUniversity', name: 'Rajshahi University of Engineering & Technology (RUET)' },
   knowsAbout: ['Search engine optimization', 'Law firm SEO', 'Local SEO', 'Web development'],
+  // One person across all of Fahim's sites: these profiles let Google and AI tools join them up.
+  sameAs: [
+    'https://smfahim.com/',
+    'https://www.linkedin.com/in/sm-fahim/',
+    'https://github.com/SM-Fahim',
+    'https://x.com/smfahim49',
+    'https://www.reddit.com/user/SM_Fahim/',
+  ],
 };
 
 /** Josh Henderson, Sales Director, from research/FACTS.md section 3. He gives business input, not legal advice. */
@@ -124,6 +132,8 @@ export const siteSchema: object[] = [
     email: 'hello@lawyerseoexpert.com',
     areaServed: { '@type': 'Country', name: 'United States' },
     priceRange: 'From $2,000',
+    founder: { '@id': 'https://lawyerseoexpert.com/#fahim' },
+    parentOrganization: { '@type': 'Organization', name: 'Ergonomc LLC', url: 'https://ergonomc.com/' },
     sameAs: [site.social.linkedin, site.social.facebook, site.social.instagram],
   },
   {
