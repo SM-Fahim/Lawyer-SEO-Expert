@@ -92,6 +92,7 @@ export const fahimSchema = {
   name: 'S. M. Fahim',
   jobTitle: 'Law firm SEO expert',
   worksFor: { '@id': 'https://lawyerseoexpert.com/#org' },
+  description: 'S. M. Fahim is an engineer turned legal marketer. He helps law firms get more leads with SEO, websites and custom software built as one system. Heavy on AI, zero slop.',
   image: 'https://lawyerseoexpert.com/img/people/fahim.webp',
   alumniOf: { '@type': 'CollegeOrUniversity', name: 'Rajshahi University of Engineering & Technology (RUET)' },
   knowsAbout: ['Search engine optimization', 'Law firm SEO', 'Local SEO', 'Web development'],
